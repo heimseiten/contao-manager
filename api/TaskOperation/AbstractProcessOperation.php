@@ -103,20 +103,21 @@ abstract class AbstractProcessOperation implements TaskOperationInterface, Logge
         $this->process->delete();
     }
 
-    protected function getProcessError(): string
+    protected function getProcessError(Process|ProcessController|null $process = null): string
     {
+        $process ??= $this->process;
         $output = '';
 
-        if ($this->process->isTerminated()) {
+        if ($process->isTerminated()) {
             $signal = '';
 
-            if ($this->process->hasBeenSignaled()) {
-                $signal = $this->getSignalText($this->process->getTermSignal());
-            } elseif ($this->process->hasBeenStopped()) {
-                $signal = $this->getSignalText($this->process->getStopSignal());
+            if ($process->hasBeenSignaled()) {
+                $signal = $this->getSignalText($process->getTermSignal());
+            } elseif ($process->hasBeenStopped()) {
+                $signal = $this->getSignalText($process->getStopSignal());
             }
 
-            if ($this->process instanceof ProcessController && $this->process->getForker() instanceof InlineForker) {
+            if ($process instanceof ProcessController && $process->getForker() instanceof InlineForker) {
                 $output = <<<'OUTPUT'
 
                     # WARNING: INLINE PROCESS EXECUTION
@@ -128,8 +129,8 @@ abstract class AbstractProcessOperation implements TaskOperationInterface, Logge
 
             $output .= \sprintf(
                 "\n# Process terminated with exit code %s\n# Result: %s%s\n",
-                $this->process->getExitCode(),
-                $this->process->getExitCodeText(),
+                $process->getExitCode(),
+                $process->getExitCodeText(),
                 $signal,
             );
         }
