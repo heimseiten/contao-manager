@@ -19,6 +19,12 @@ use Symfony\Component\Process\Process;
 class ProcessController extends AbstractProcess
 {
     /**
+     * Seconds without a heartbeat from the ProcessRunner before a started process is
+     * considered dead (the runner writes the status file every second).
+     */
+    private const ORPHANED_AFTER = 60;
+
+    /**
      * @var array
      */
     protected $config = [];
@@ -278,6 +284,53 @@ class ProcessController extends AbstractProcess
         if (is_file($this->getFile)) {
             $this->config = array_merge($this->config, static::readConfig($this->getFile));
         }
+
+        if (Process::STATUS_STARTED === $this->config['status'] && $this->isOrphaned()) {
+            // The ProcessRunner was killed (e.g. by a shared hosting process reaper) and can
+            // no longer update the status file. Without this, the process would be reported
+            // as running forever, the task could never be deleted and every new operation
+            // with the same ID would attach to the dead process.
+            $this->config['status'] = Process::STATUS_TERMINATED;
+            $this->config['exitcode'] = 137;
+            $this->config['signaled'] = true;
+            $this->config['termsig'] = 9;
+            $this->config['stopped'] = false;
+            $this->config['stopsig'] = null;
+            $this->config['timedout'] = 0;
+        }
+    }
+
+    /**
+     * The ProcessRunner rewrites the status file every second while the process is
+     * running. If that heartbeat is missing for a while and the child process is gone
+     * as well, nobody is going to finish this process anymore.
+     */
+    private function isOrphaned(): bool
+    {
+        $file = is_file($this->getFile) ? $this->getFile : $this->setFile;
+
+        clearstatcache(true, $file);
+        $heartbeat = @filemtime($file);
+
+        if (false === $heartbeat || time() - $heartbeat < self::ORPHANED_AFTER) {
+            return false;
+        }
+
+        $pid = isset($this->config['pid']) ? (int) $this->config['pid'] : 0;
+
+        // Be conservative: if we can see that the child process is still alive (or
+        // exists but belongs to another user), do not touch it.
+        if ($pid > 0 && \function_exists('posix_kill')) {
+            if (posix_kill($pid, 0)) {
+                return false;
+            }
+
+            if (\function_exists('posix_get_last_error') && 1 === posix_get_last_error()) {
+                return false; // EPERM: the process exists
+            }
+        }
+
+        return true;
     }
 
     private function close(): void
